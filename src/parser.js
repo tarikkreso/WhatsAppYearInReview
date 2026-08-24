@@ -1,6 +1,7 @@
+const DATE = '(?:\\d{1,4}\\s*[./-]\\s*\\d{1,2}\\s*[./-]\\s*\\d{1,4}\\.?)';
+const TIME = '(?:\\d{1,2}:\\d{2}(?::\\d{2})?(?:\\s?[AP]M)?)';
 const MESSAGE_PATTERNS = [
-  /^\[(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?)\]\s([^:]+?):\s([\s\S]*)$/i,
-  /^(\d{1,2}[./-]\d{1,2}[./-]\d{2,4}),\s*(\d{1,2}:\d{2}(?::\d{2})?(?:\s?[AP]M)?)\s[-–]\s([^:]+?):\s([\s\S]*)$/i,
+  new RegExp(`^\\[?(${DATE}),?\\s+(${TIME})\\]?\\s*(?:[-–]\\s*)?([^:]+?):\\s([\\s\\S]*)$`, 'i'),
 ];
 const MEDIA_PATTERN = /<(?:media|image|video|sticker|audio|document) omitted>|(?:image|video|sticker|audio|document) omitted/iu;
 
@@ -21,11 +22,13 @@ export function parseChat(fileContent) {
 }
 
 function parseDateTime(dateString, timeString) {
-  const [first, second, rawYear] = dateString.split(/[./-]/).map(Number);
-  const year = rawYear < 100 ? 2000 + rawYear : rawYear;
+  const parts = dateString.replace(/\s/g, '').replace(/\.$/, '').split(/[./-]/);
+  const [first, second, third] = parts.map(Number);
+  const isoFormat = parts[0].length === 4;
+  const year = (isoFormat ? first : third) < 100 ? 2000 + (isoFormat ? first : third) : (isoFormat ? first : third);
   const dayFirst = first > 12 || second <= 12;
-  const day = dayFirst ? first : second;
-  const month = dayFirst ? second : first;
+  const day = isoFormat ? third : (dayFirst ? first : second);
+  const month = isoFormat ? second : (dayFirst ? second : first);
   const timeMatch = timeString.trim().match(/(\d{1,2}):(\d{2})(?::(\d{2}))?\s*([AP]M)?/i);
   if (!timeMatch) return new Date(NaN);
   let [, rawHour, rawMinute, rawSecond = '0', meridiem] = timeMatch;
