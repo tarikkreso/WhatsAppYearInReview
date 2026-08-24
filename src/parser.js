@@ -9,7 +9,9 @@ export function parseChat(fileContent) {
   const messages = [];
   let currentMessage = null;
   for (const rawLine of fileContent.split(/\r?\n/)) {
-    const line = rawLine.trim();
+    // WhatsApp exports can prefix lines with invisible direction marks (LRM/RLM).
+    // Remove them before matching so media entries remain separate messages.
+    const line = rawLine.replace(/[\u200e\u200f\u202a-\u202e]/g, '').trim();
     if (!line) continue;
     const match = MESSAGE_PATTERNS.map((pattern) => line.match(pattern)).find(Boolean);
     if (!match) { if (currentMessage) currentMessage.content += `\n${line}`; continue; }
