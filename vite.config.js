@@ -9,7 +9,7 @@ export default defineConfig({
       name: 'static-site-worker',
       closeBundle() {
         mkdirSync('dist/server', { recursive: true });
-        writeFileSync('dist/server/index.js', `export default { fetch(request, env) { return env.ASSETS.fetch(request); } };\n`);
+        writeFileSync('dist/server/index.js', `export default { async fetch(request, env) { const response = await env.ASSETS.fetch(request); if (response.status !== 404) return response; const url = new URL(request.url); if (url.pathname === '/' || !url.pathname.includes('.')) return env.ASSETS.fetch(new Request(new URL('/index.html', url), request)); return response; } };\n`);
       },
     },
   ],
