@@ -1,0 +1,12 @@
+export async function shareRecap(stats) {
+  const canvas = document.createElement('canvas'); canvas.width = 1080; canvas.height = 1350;
+  const ctx = canvas.getContext('2d'); const number = new Intl.NumberFormat();
+  ctx.fillStyle = '#17312a'; ctx.fillRect(0, 0, 1080, 1350); ctx.fillStyle = '#cef1dc'; ctx.beginPath(); ctx.arc(910, 220, 390, 0, Math.PI * 2); ctx.fill(); ctx.fillStyle = '#f6c961'; ctx.beginPath(); ctx.arc(105, 1240, 270, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = '#fff'; ctx.font = '600 38px Arial'; ctx.fillText('chat wrapped', 78, 92); ctx.fillStyle = '#8fd2a7'; ctx.font = '500 25px monospace'; ctx.fillText(`${stats.year} RECAP`, 80, 172); ctx.fillStyle = '#fff'; ctx.font = '700 160px Arial'; ctx.fillText(number.format(stats.totalMessages), 74, 384); ctx.font = '600 50px Arial'; ctx.fillText('messages', 80, 455); ctx.fillStyle = '#c7dbce'; ctx.font = '400 31px Arial'; ctx.fillText('A year of little moments, in one chat.', 80, 520);
+  ctx.fillStyle = '#fff'; ctx.font = '600 30px Arial'; ctx.fillText('THE CAST', 80, 605);
+  stats.topParticipants.slice(0, 3).forEach(([name, count], index) => { const y = 645 + index * 130; ctx.fillStyle = '#25463b'; ctx.roundRect(78, y, 924, 102, 20); ctx.fill(); ctx.fillStyle = '#a7d9b6'; ctx.font = '500 22px monospace'; ctx.fillText(`0${index + 1}`, 110, y + 61); ctx.fillStyle = '#fff'; ctx.font = '600 36px Arial'; ctx.fillText(name.slice(0, 28), 185, y + 51); ctx.fillStyle = '#b6d2bf'; ctx.font = '400 24px Arial'; ctx.fillText(`${number.format(count)} messages`, 185, y + 80); });
+  ctx.fillStyle = '#17312a'; ctx.font = '600 31px Arial'; ctx.fillText(`${stats.activeDays} active days  ·  ${stats.longestStreak}-day streak`, 80, 1115); ctx.font = '68px Arial'; ctx.fillText(stats.topEmojis.map(([emoji]) => emoji).join('  ') || '✦', 80, 1215); ctx.fillStyle = '#17312a'; ctx.font = '600 25px Arial'; ctx.fillText('Made with Chat Wrapped', 80, 1294);
+  const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/png')); const file = new File([blob], `chat-wrapped-${stats.year}.png`, { type: 'image/png' });
+  if (navigator.canShare?.({ files: [file] })) { await navigator.share({ title: 'My Chat Wrapped', files: [file] }); return; }
+  const link = document.createElement('a'); link.href = URL.createObjectURL(file); link.download = file.name; link.click(); setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
