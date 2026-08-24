@@ -4,9 +4,9 @@ export function analyzeChat(messages, selectedYear) {
   const allMessages = messages.filter((message) => !Number.isNaN(message.date.getTime()));
   const years = [...new Set(allMessages.map((message) => message.date.getFullYear()))].sort((a, b) => b - a);
   const year = selectedYear ?? years[0];
-  const validMessages = allMessages.filter((message) => message.date.getFullYear() === year);
+  const validMessages = allMessages.filter((message) => message.date.getFullYear() === year).sort((a, b) => a.date - b.date);
   if (!validMessages.length) return null;
-  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, wordsByParticipant: {}, conversationStarters: {}, media: 0, totalWords: 0, longestMessage: null, longestMessages: [], longestStreak: 0, topDay: null, replyMinutes: [] };
+  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, wordsByParticipant: {}, conversationStarters: {}, media: 0, totalWords: 0, longestMessage: null, longestMessages: [], longestBreak: null, longestStreak: 0, topDay: null, replyMinutes: [] };
   let lastMessage = null;
   for (const message of validMessages) {
     stats.participants[message.sender] = (stats.participants[message.sender] || 0) + 1;
@@ -23,6 +23,7 @@ export function analyzeChat(messages, selectedYear) {
       for (const word of messageWords.map((word) => word.toLowerCase())) if (word.length >= 3 && !STOP_WORDS.has(word)) { stats.words[word] = (stats.words[word] || 0) + 1; stats.wordsByParticipant[message.sender][word] = (stats.wordsByParticipant[message.sender][word] || 0) + 1; }
       for (const emoji of message.content.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu) || []) stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
     }
+    if (lastMessage && message.date > lastMessage.date) { const gapMs = message.date - lastMessage.date; if (!stats.longestBreak || gapMs > stats.longestBreak.durationMs) stats.longestBreak = { durationMs: gapMs, start: lastMessage.date, end: message.date }; }
     if (!lastMessage || message.date - lastMessage.date > 6 * 60 * 60 * 1000) stats.conversationStarters[message.sender] = (stats.conversationStarters[message.sender] || 0) + 1;
     if (lastMessage && lastMessage.sender !== message.sender) { const minutes = (message.date - lastMessage.date) / 60000; if (minutes > 0 && minutes <= 360) stats.replyMinutes.push(minutes); }
     lastMessage = message;
