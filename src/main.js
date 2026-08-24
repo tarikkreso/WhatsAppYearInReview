@@ -1,4 +1,5 @@
 import './style.css'
+import './modal.css'
 import { initUI } from './ui.js'
 
 // App State
