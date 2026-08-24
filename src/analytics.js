@@ -6,15 +6,18 @@ export function analyzeChat(messages, selectedYear) {
   const year = selectedYear ?? years[0];
   const validMessages = allMessages.filter((message) => message.date.getFullYear() === year);
   if (!validMessages.length) return null;
-  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, media: 0, longestStreak: 0, topDay: null, replyMinutes: [] };
+  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, media: 0, totalWords: 0, longestMessage: null, longestStreak: 0, topDay: null, replyMinutes: [] };
   let lastMessage = null;
   for (const message of validMessages) {
     stats.participants[message.sender] = (stats.participants[message.sender] || 0) + 1;
-    stats.hourly[message.date.getHours()]++; stats.monthly[message.date.getMonth()]++;
+    stats.hourly[message.date.getHours()]++; stats.weekdays[message.date.getDay()]++; stats.monthly[message.date.getMonth()]++;
     const key = localDateKey(message.date); stats.timeline[key] = (stats.timeline[key] || 0) + 1;
     if (message.isMedia) stats.media++;
     if (!message.isMedia) {
-      for (const word of message.content.toLowerCase().match(/[\p{L}\p{N}']{3,}/gu) || []) if (!STOP_WORDS.has(word)) stats.words[word] = (stats.words[word] || 0) + 1;
+      const messageWords = message.content.match(/[\p{L}\p{N}']+/gu) || [];
+      stats.totalWords += messageWords.length;
+      if (!stats.longestMessage || messageWords.length > stats.longestMessage.wordCount) stats.longestMessage = { sender: message.sender, wordCount: messageWords.length };
+      for (const word of messageWords.map((word) => word.toLowerCase())) if (word.length >= 3 && !STOP_WORDS.has(word)) stats.words[word] = (stats.words[word] || 0) + 1;
       for (const emoji of message.content.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu) || []) stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
     }
     if (lastMessage && lastMessage.sender !== message.sender) { const minutes = (message.date - lastMessage.date) / 60000; if (minutes > 0 && minutes <= 360) stats.replyMinutes.push(minutes); }
@@ -25,6 +28,10 @@ export function analyzeChat(messages, selectedYear) {
   stats.topDay = Object.entries(stats.timeline).sort((a, b) => b[1] - a[1])[0];
   stats.topEmojis = topEntries(stats.emojis, 5); stats.topWords = topEntries(stats.words, 5); stats.topParticipants = topEntries(stats.participants, 4);
   stats.peakHour = stats.hourly.indexOf(Math.max(...stats.hourly));
+  stats.peakWeekday = stats.weekdays.indexOf(Math.max(...stats.weekdays));
+  stats.activeDays = days.length;
+  stats.messagesPerActiveDay = Math.round(stats.totalMessages / stats.activeDays);
+  stats.mediaPercentage = Math.round(stats.media / stats.totalMessages * 100);
   stats.averageReply = stats.replyMinutes.length ? Math.round(stats.replyMinutes.reduce((sum, value) => sum + value, 0) / stats.replyMinutes.length) : null;
   return stats;
 }
