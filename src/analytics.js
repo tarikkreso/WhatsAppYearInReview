@@ -30,7 +30,15 @@ export function analyzeChat(messages, selectedYear) {
   const days = Object.keys(stats.timeline).sort(); let run = 0;
   for (let index = 0; index < days.length; index++) { run = index && daysBetween(days[index - 1], days[index]) === 1 ? run + 1 : 1; stats.longestStreak = Math.max(stats.longestStreak, run); }
   stats.topDay = Object.entries(stats.timeline).sort((a, b) => b[1] - a[1])[0];
-  stats.longestMessages = stats.longestMessages.sort((a, b) => b.wordCount - a.wordCount).slice(0, 2);
+  const participantNames = Object.keys(stats.participants);
+  if (participantNames.length === 2) {
+    stats.longestMessages = participantNames
+      .map((sender) => stats.longestMessages.filter((message) => message.sender === sender).sort((a, b) => b.wordCount - a.wordCount)[0])
+      .filter(Boolean)
+      .sort((a, b) => b.wordCount - a.wordCount);
+  } else {
+    stats.longestMessages = stats.longestMessages.sort((a, b) => b.wordCount - a.wordCount).slice(0, 2);
+  }
   stats.topEmojis = topEntries(stats.emojis, 5); stats.topWords = topEntries(stats.words, 5); stats.topParticipants = topEntries(stats.participants, 4);
   stats.peakHour = stats.hourly.indexOf(Math.max(...stats.hourly));
   stats.peakWeekday = stats.weekdays.indexOf(Math.max(...stats.weekdays));
