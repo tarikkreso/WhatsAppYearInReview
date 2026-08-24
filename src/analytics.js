@@ -1,118 +1,33 @@
-export function analyzeChat(messages) {
-    if (!messages || messages.length === 0) return null;
+const STOP_WORDS = new Set(['the', 'and', 'that', 'this', 'with', 'you', 'for', 'are', 'was', 'but', 'have', 'not', 'just', 'from', 'your', 'will', 'nje', 'ima', 'ali', 'sam', 'jesi', 'kad', 'kako', 'što', 'sta', 'da', 'na', 'je', 'se', 'u', 'i', 'to', 'ne']);
 
-    const validMessages = messages.filter(m => m.date instanceof Date && !isNaN(m.date));
-
-    const stats = {
-        totalMessages: validMessages.length,
-        participants: {}, // { "Name": count }
-        hourly: new Array(24).fill(0),
-        daily: new Array(7).fill(0), // 0 = Sunday
-        monthly: new Array(12).fill(0),
-        topDay: { date: '', count: 0 },
-        streak: { current: 0, longest: 0 },
-        words: {},
-        emojis: {},
-        timeline: {}, // "YYYY-MM-DD": count
-        averageResponseTime: 0, // Simplified
-    };
-
-    let maxDayCount = 0;
-    let previousDateStr = null;
-    let currentStreak = 0;
-
-    // For average reply time
-    let lastMessage = null;
-    let totalReplyTimeMs = 0;
-    let replyCount = 0;
-
-    validMessages.forEach(msg => {
-        // Participants
-        if (!stats.participants[msg.sender]) {
-            stats.participants[msg.sender] = 0;
-        }
-        stats.participants[msg.sender]++;
-
-        // Time analysis
-        const hour = msg.date.getHours();
-        stats.hourly[hour]++;
-
-        const day = msg.date.getDay();
-        stats.daily[day]++;
-
-        const month = msg.date.getMonth();
-        stats.monthly[month]++;
-
-        // Timeline / Streak
-        const dateStr = msg.date.toISOString().split('T')[0];
-        stats.timeline[dateStr] = (stats.timeline[dateStr] || 0) + 1;
-
-        if (stats.timeline[dateStr] > maxDayCount) {
-            maxDayCount = stats.timeline[dateStr];
-            stats.topDay = { date: dateStr, count: maxDayCount };
-        }
-
-        // Streak Calculation
-        if (previousDateStr !== dateStr) {
-            if (previousDateStr) {
-                const prevDate = new Date(previousDateStr);
-                const currDate = new Date(dateStr);
-                const diffTime = Math.abs(currDate - prevDate);
-                const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24));
-
-                if (diffDays === 1) {
-                    currentStreak++;
-                } else {
-                    stats.streak.longest = Math.max(stats.streak.longest, currentStreak);
-                    currentStreak = 1;
-                }
-            } else {
-                currentStreak = 1;
-            }
-            previousDateStr = dateStr;
-        }
-
-        // Reply Time (only if different sender)
-        if (lastMessage && lastMessage.sender !== msg.sender) {
-            const diffMs = msg.date - lastMessage.date;
-            // Ignore replies > 6 hours (likely new conversation)
-            if (diffMs > 0 && diffMs < 6 * 60 * 60 * 1000) {
-                totalReplyTimeMs += diffMs;
-                replyCount++;
-            }
-        }
-        lastMessage = msg;
-
-        // Word Count & Emojis
-        if (!msg.isMedia) {
-            const words = msg.content.split(/\s+/);
-            // This is expensive for large chats, maybe sample or optimize?
-            // For now, let's just count total words per person roughly
-            // or top words? Top words is heavier.
-            // Let's just do emoji analysis robustly.
-
-            const emojiRegex = /[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu;
-            const matches = msg.content.match(emojiRegex);
-            if (matches) {
-                matches.forEach(emoji => {
-                    stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
-                });
-            }
-        }
-    });
-
-    // Finalize Streak
-    stats.streak.longest = Math.max(stats.streak.longest, currentStreak);
-
-    // Average Reply Time
-    stats.averageResponseTimeStr = replyCount > 0
-        ? (totalReplyTimeMs / replyCount / 1000 / 60).toFixed(1) + ' min'
-        : 'N/A';
-
-    // Sort Emojis
-    stats.topEmojis = Object.entries(stats.emojis)
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 5);
-
-    return stats;
+export function analyzeChat(messages, selectedYear) {
+  const allMessages = messages.filter((message) => !Number.isNaN(message.date.getTime()));
+  const years = [...new Set(allMessages.map((message) => message.date.getFullYear()))].sort((a, b) => b - a);
+  const year = selectedYear ?? years[0];
+  const validMessages = allMessages.filter((message) => message.date.getFullYear() === year);
+  if (!validMessages.length) return null;
+  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, media: 0, longestStreak: 0, topDay: null, replyMinutes: [] };
+  let lastMessage = null;
+  for (const message of validMessages) {
+    stats.participants[message.sender] = (stats.participants[message.sender] || 0) + 1;
+    stats.hourly[message.date.getHours()]++; stats.monthly[message.date.getMonth()]++;
+    const key = localDateKey(message.date); stats.timeline[key] = (stats.timeline[key] || 0) + 1;
+    if (message.isMedia) stats.media++;
+    if (!message.isMedia) {
+      for (const word of message.content.toLowerCase().match(/[\p{L}\p{N}']{3,}/gu) || []) if (!STOP_WORDS.has(word)) stats.words[word] = (stats.words[word] || 0) + 1;
+      for (const emoji of message.content.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu) || []) stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
+    }
+    if (lastMessage && lastMessage.sender !== message.sender) { const minutes = (message.date - lastMessage.date) / 60000; if (minutes > 0 && minutes <= 360) stats.replyMinutes.push(minutes); }
+    lastMessage = message;
+  }
+  const days = Object.keys(stats.timeline).sort(); let run = 0;
+  for (let index = 0; index < days.length; index++) { run = index && daysBetween(days[index - 1], days[index]) === 1 ? run + 1 : 1; stats.longestStreak = Math.max(stats.longestStreak, run); }
+  stats.topDay = Object.entries(stats.timeline).sort((a, b) => b[1] - a[1])[0];
+  stats.topEmojis = topEntries(stats.emojis, 5); stats.topWords = topEntries(stats.words, 5); stats.topParticipants = topEntries(stats.participants, 4);
+  stats.peakHour = stats.hourly.indexOf(Math.max(...stats.hourly));
+  stats.averageReply = stats.replyMinutes.length ? Math.round(stats.replyMinutes.reduce((sum, value) => sum + value, 0) / stats.replyMinutes.length) : null;
+  return stats;
 }
+function topEntries(source, length) { return Object.entries(source).sort((a, b) => b[1] - a[1]).slice(0, length); }
+function localDateKey(date) { return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-'); }
+function daysBetween(a, b) { return Math.round((Date.parse(`${b}T00:00:00`) - Date.parse(`${a}T00:00:00`)) / 86400000); }
