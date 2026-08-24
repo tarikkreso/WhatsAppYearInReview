@@ -2,6 +2,7 @@ import { parseChat } from './parser.js';
 import { analyzeChat } from './analytics.js';
 import { shareRecap } from './share.js';
 import './share.css';
+import './insights.css';
 const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 export function initUI(state) { renderUploadScreen(state); }
 function renderUploadScreen(state) {
@@ -31,6 +32,11 @@ function renderResults(state) {
   shareButton.className = 'share-button'; shareButton.textContent = 'Share your recap ↗';
   document.querySelector('.hero-result p').after(shareButton);
   shareButton.addEventListener('click', async () => { shareButton.disabled = true; shareButton.textContent = 'Preparing…'; try { await shareRecap(stats); } finally { shareButton.disabled = false; shareButton.textContent = 'Share your recap ↗'; } });
+  document.querySelector('.mini-metric-grid').insertAdjacentHTML('beforeend', metricCard('Average per day', stats.averagePerDay, 'messages across the whole year', '≈'));
+  document.querySelector('.mini-metric-grid').classList.add('five-metrics');
+  document.querySelectorAll('.person').forEach((row, index) => { const [name] = stats.topParticipants[index]; const words = stats.topWordsByParticipant[name] || []; if (words.length) row.querySelector('.person-name').insertAdjacentHTML('beforeend', `<small class="person-words">${words.map(([word]) => escapeHtml(word)).join(' · ')}</small>`); });
+  const longest = stats.longestMessage;
+  document.querySelector('.story-grid').insertAdjacentHTML('afterend', `<section class="insights-panel"><article class="insight-block"><span class="eyebrow">CONVERSATION STARTER</span><h3>${stats.topInitiator ? escapeHtml(stats.topInitiator[0]) : '—'}</h3><p>${stats.topInitiator ? `Started ${formatNumber(stats.topInitiator[1])} new conversations — counted after a 6-hour pause.` : 'Not enough data.'}</p></article><article class="insight-block"><span class="eyebrow">LONGEST MESSAGE</span><h3>${longest ? `${escapeHtml(longest.sender)} · ${longest.wordCount} words` : '—'}</h3><p>The longest single text in this recap.</p>${longest ? `<div class="message-preview">“${escapeHtml(longest.content).slice(0, 280)}${longest.content.length > 280 ? '…' : ''}”</div>` : ''}</article></section>`);
 }
 function metricCard(label, value, note, icon) { return `<article class="metric-card"><span>${label}</span><b>${value}</b><small>${note}</small><i>${icon}</i></article>`; }
 function barHeight(value, values) { const max = Math.max(...values); return max ? Math.max(3, value / max * 100) : 3; }
