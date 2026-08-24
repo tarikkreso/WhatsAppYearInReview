@@ -6,7 +6,7 @@ export function analyzeChat(messages, selectedYear) {
   const year = selectedYear ?? years[0];
   const validMessages = allMessages.filter((message) => message.date.getFullYear() === year);
   if (!validMessages.length) return null;
-  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, wordsByParticipant: {}, conversationStarters: {}, media: 0, totalWords: 0, longestMessage: null, longestStreak: 0, topDay: null, replyMinutes: [] };
+  const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, wordsByParticipant: {}, conversationStarters: {}, media: 0, totalWords: 0, longestMessage: null, longestMessages: [], longestStreak: 0, topDay: null, replyMinutes: [] };
   let lastMessage = null;
   for (const message of validMessages) {
     stats.participants[message.sender] = (stats.participants[message.sender] || 0) + 1;
@@ -16,7 +16,9 @@ export function analyzeChat(messages, selectedYear) {
     if (!message.isMedia) {
       const messageWords = message.content.match(/[\p{L}\p{N}']+/gu) || [];
       stats.totalWords += messageWords.length;
-      if (!stats.longestMessage || messageWords.length > stats.longestMessage.wordCount) stats.longestMessage = { sender: message.sender, wordCount: messageWords.length, content: message.content };
+      const messageRecord = { sender: message.sender, wordCount: messageWords.length, content: message.content };
+      stats.longestMessages.push(messageRecord);
+      if (!stats.longestMessage || messageWords.length > stats.longestMessage.wordCount) stats.longestMessage = messageRecord;
       if (!stats.wordsByParticipant[message.sender]) stats.wordsByParticipant[message.sender] = {};
       for (const word of messageWords.map((word) => word.toLowerCase())) if (word.length >= 3 && !STOP_WORDS.has(word)) { stats.words[word] = (stats.words[word] || 0) + 1; stats.wordsByParticipant[message.sender][word] = (stats.wordsByParticipant[message.sender][word] || 0) + 1; }
       for (const emoji of message.content.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu) || []) stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
@@ -28,6 +30,7 @@ export function analyzeChat(messages, selectedYear) {
   const days = Object.keys(stats.timeline).sort(); let run = 0;
   for (let index = 0; index < days.length; index++) { run = index && daysBetween(days[index - 1], days[index]) === 1 ? run + 1 : 1; stats.longestStreak = Math.max(stats.longestStreak, run); }
   stats.topDay = Object.entries(stats.timeline).sort((a, b) => b[1] - a[1])[0];
+  stats.longestMessages = stats.longestMessages.sort((a, b) => b.wordCount - a.wordCount).slice(0, 2);
   stats.topEmojis = topEntries(stats.emojis, 5); stats.topWords = topEntries(stats.words, 5); stats.topParticipants = topEntries(stats.participants, 4);
   stats.peakHour = stats.hourly.indexOf(Math.max(...stats.hourly));
   stats.peakWeekday = stats.weekdays.indexOf(Math.max(...stats.weekdays));
