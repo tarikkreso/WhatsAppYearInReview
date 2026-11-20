@@ -9,7 +9,9 @@
     "preview": "vite preview"
   },
   "devDependencies": {
-    "@openai/sites-vite-plugin": "^0.2.0",
     "vite": "^8.2.2"
+  },
+  "dependencies": {
+    "fflate": "0.8.3"
   }
 }
