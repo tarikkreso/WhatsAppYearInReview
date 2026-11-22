@@ -7,6 +7,9 @@ export function analyzeChat(messages, selectedYear) {
   const validMessages = allMessages.filter((message) => message.date.getFullYear() === year).sort((a, b) => a.date - b.date);
   if (!validMessages.length) return null;
   const stats = { year, years, totalMessages: validMessages.length, participants: {}, hourly: Array(24).fill(0), weekdays: Array(7).fill(0), monthly: Array(12).fill(0), timeline: {}, emojis: {}, words: {}, wordsByParticipant: {}, conversationStarters: {}, media: 0, totalWords: 0, longestMessage: null, longestMessages: [], longestBreak: null, longestStreak: 0, topDay: null, replyMinutes: [] };
+  for (const key of ['participants', 'words', 'wordsByParticipant', 'conversationStarters']) {
+    stats[key] = Object.create(null);
+  }
   let lastMessage = null;
   for (const message of validMessages) {
     stats.participants[message.sender] = (stats.participants[message.sender] || 0) + 1;
@@ -19,12 +22,17 @@ export function analyzeChat(messages, selectedYear) {
       const messageRecord = { sender: message.sender, wordCount: messageWords.length, content: message.content };
       stats.longestMessages.push(messageRecord);
       if (!stats.longestMessage || messageWords.length > stats.longestMessage.wordCount) stats.longestMessage = messageRecord;
-      if (!stats.wordsByParticipant[message.sender]) stats.wordsByParticipant[message.sender] = {};
+      if (!stats.wordsByParticipant[message.sender]) stats.wordsByParticipant[message.sender] = Object.create(null);
       for (const word of messageWords.map((word) => word.toLowerCase())) if (word.length >= 3 && !STOP_WORDS.has(word)) { stats.words[word] = (stats.words[word] || 0) + 1; stats.wordsByParticipant[message.sender][word] = (stats.wordsByParticipant[message.sender][word] || 0) + 1; }
       for (const emoji of message.content.match(/[\p{Emoji_Presentation}\p{Extended_Pictographic}]/gu) || []) stats.emojis[emoji] = (stats.emojis[emoji] || 0) + 1;
     }
-    if (lastMessage && message.date > lastMessage.date) { const gapMs = message.date - lastMessage.date; if (!stats.longestBreak || gapMs > stats.longestBreak.durationMs) stats.longestBreak = { durationMs: gapMs, start: lastMessage.date, end: message.date }; }
-    if (!lastMessage || message.date - lastMessage.date > 6 * 60 * 60 * 1000) stats.conversationStarters[message.sender] = (stats.conversationStarters[message.sender] || 0) + 1;
+    if (lastMessage && message.date > lastMessage.date) {
+      const gapMs = message.date - lastMessage.date;
+      if (!stats.longestBreak || gapMs > stats.longestBreak.durationMs) {
+        stats.longestBreak = { durationMs: gapMs, start: lastMessage.date, end: message.date, resumedBy: message.sender };
+      }
+    }
+    if (lastMessage && message.date - lastMessage.date > 6 * 60 * 60 * 1000) stats.conversationStarters[message.sender] = (stats.conversationStarters[message.sender] || 0) + 1;
     if (lastMessage && lastMessage.sender !== message.sender) { const minutes = (message.date - lastMessage.date) / 60000; if (minutes > 0 && minutes <= 360) stats.replyMinutes.push(minutes); }
     lastMessage = message;
   }
@@ -43,11 +51,24 @@ export function analyzeChat(messages, selectedYear) {
   stats.topEmojis = topEntries(stats.emojis, 5); stats.topWords = topEntries(stats.words, 5); stats.topParticipants = topEntries(stats.participants, 4);
   stats.peakHour = stats.hourly.indexOf(Math.max(...stats.hourly));
   stats.peakWeekday = stats.weekdays.indexOf(Math.max(...stats.weekdays));
+  stats.busiestMonth = stats.monthly.indexOf(Math.max(...stats.monthly));
+  stats.weekendMessages = stats.weekdays[0] + stats.weekdays[6];
+  // Late night runs from 10 p.m. through 3:59 a.m. in the export's clock time.
+  stats.lateNightMessages = [...stats.hourly.slice(22), ...stats.hourly.slice(0, 4)]
+    .reduce((sum, count) => sum + count, 0);
   stats.activeDays = days.length;
   stats.messagesPerActiveDay = Math.round(stats.totalMessages / stats.activeDays);
-  stats.averagePerDay = (stats.totalMessages / (new Date(stats.year, 1, 29).getMonth() === 1 ? 366 : 365)).toFixed(1);
+  stats.averagePerDay = stats.totalMessages / (new Date(stats.year, 1, 29).getMonth() === 1 ? 366 : 365);
   stats.mediaPercentage = Math.round(stats.media / stats.totalMessages * 100);
-  stats.topInitiator = topEntries(stats.conversationStarters, 1)[0];
+  const total = Object.values(stats.conversationStarters).reduce((sum, count) => sum + count, 0);
+  const starters = Object.keys(stats.participants)
+    .map((name) => ({ name, count: stats.conversationStarters[name] ?? 0 }))
+    .sort((a, b) => b.count - a.count);
+  stats.starterSummary = {
+    total,
+    tied: total > 0 && starters[0]?.count === starters[1]?.count,
+    leaders: starters.slice(0, 3),
+  };
   stats.topWordsByParticipant = Object.fromEntries(Object.entries(stats.wordsByParticipant).map(([sender, words]) => [sender, topEntries(words, 5)]));
   stats.averageReply = stats.replyMinutes.length ? Math.round(stats.replyMinutes.reduce((sum, value) => sum + value, 0) / stats.replyMinutes.length) : null;
   return stats;

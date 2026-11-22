@@ -1,46 +1,257 @@
 import { parseChat } from './parser.js';
 import { analyzeChat } from './analytics.js';
-import { shareRecap } from './share.js';
-import './share.css';
-import './insights.css';
-const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-export function initUI(state) { renderUploadScreen(state); }
-function renderUploadScreen(state) {
-  document.querySelector('#app').innerHTML = `<main class="welcome-shell"><section class="welcome-copy"><div class="eyebrow"><span class="lock-dot">●</span> private by design</div><h1>Your year,<br><em>in messages.</em></h1><p>Turn a WhatsApp chat export into a shareable-feeling story — without ever uploading the conversation.</p><div class="trust-row"><span>✦ Runs in your browser</span><span>✦ No account</span><span>✦ No storage</span></div></section><section class="upload-card" aria-labelledby="upload-heading"><div class="card-orb"></div><div class="whatsapp-mark">⌁</div><h2 id="upload-heading">Unwrap your chat</h2><p>First time? <button class="text-button" id="show-instructions">See how to export your chat</button></p><label id="drop-zone" class="drop-zone" for="file-input" tabindex="0"><span class="upload-icon">↑</span><strong>Choose chat export</strong><small>or drag it here</small></label><input type="file" id="file-input" accept=".txt,text/plain" hidden /><p class="helper">Your file stays on this device.</p><p id="upload-error" class="form-error" role="alert"></p></section></main><div class="modal-backdrop" id="export-modal" hidden><section class="export-modal" role="dialog" aria-modal="true" aria-labelledby="export-title"><button class="close-button" id="close-instructions" aria-label="Close instructions">×</button><span class="eyebrow">ONE MINUTE SETUP</span><h2 id="export-title">Export a WhatsApp chat</h2><p class="modal-intro">Open the one conversation or group you want to recap. Chat Wrapped reads the text file locally on this device.</p><div class="step-tabs"><button class="step-tab active" data-platform="iphone">iPhone</button><button class="step-tab" data-platform="android">Android</button></div><ol class="export-steps" id="iphone-steps"><li>Open WhatsApp, then open the chat or group.</li><li>Tap the contact or group name at the top.</li><li>Scroll down and choose <strong>Export Chat</strong>.</li><li>Choose <strong>Without Media</strong>, then save or share the exported <code>.txt</code> file to this device.</li></ol><ol class="export-steps" id="android-steps" hidden><li>Open WhatsApp, then open the chat or group.</li><li>Tap the three-dot menu <strong>⋮</strong> in the top right.</li><li>Select <strong>More</strong>, then <strong>Export chat</strong>.</li><li>Choose <strong>Without media</strong>, then save or share the exported <code>.txt</code> file to this device.</li></ol><a class="open-whatsapp" href="https://wa.me/" target="_blank" rel="noreferrer">Open WhatsApp <span>↗</span></a></section></div>`;
-  const dropZone = document.getElementById('drop-zone'); const input = document.getElementById('file-input');
-  const modal = document.getElementById('export-modal');
-  document.getElementById('show-instructions').addEventListener('click', () => { modal.hidden = false; document.getElementById('close-instructions').focus(); });
-  document.getElementById('close-instructions').addEventListener('click', () => { modal.hidden = true; document.getElementById('show-instructions').focus(); });
-  modal.addEventListener('click', (event) => { if (event.target === modal) modal.hidden = true; });
-  document.querySelectorAll('.step-tab').forEach((tab) => tab.addEventListener('click', () => { document.querySelectorAll('.step-tab').forEach((button) => button.classList.toggle('active', button === tab)); document.getElementById('iphone-steps').hidden = tab.dataset.platform !== 'iphone'; document.getElementById('android-steps').hidden = tab.dataset.platform !== 'android'; }));
-  input.addEventListener('change', (event) => handleFile(event.target.files[0], state));
-  dropZone.addEventListener('keydown', (event) => { if (event.key === 'Enter' || event.key === ' ') input.click(); });
-  ['dragenter', 'dragover'].forEach((name) => dropZone.addEventListener(name, (event) => { event.preventDefault(); dropZone.classList.add('dragover'); }));
-  ['dragleave', 'drop'].forEach((name) => dropZone.addEventListener(name, (event) => { event.preventDefault(); dropZone.classList.remove('dragover'); }));
-  dropZone.addEventListener('drop', (event) => handleFile(event.dataTransfer.files[0], state));
+import { demoChat } from './demo.js';
+import { getCopy, getLanguage, saveLanguage } from './i18n.js';
+import { openSharePreview } from './share.js';
+import './v2.css';
+
+export function initUI(state) {
+  const app = document.querySelector('#app');
+  let language = getLanguage();
+  let demo = false;
+  let importError = '';
+  let importing = false;
+  let importRequest = 0;
+  let pendingChat = null;
+
+  function showRecap(messages, isDemo) {
+    importRequest++;
+    importing = false;
+    importError = '';
+    pendingChat = null;
+    demo = isDemo;
+    state.chatData = messages;
+    state.stats = analyzeChat(messages);
+    render('#results-title');
+  }
+
+  function reset() {
+    state.chatData = null;
+    state.stats = null;
+    demo = false;
+    render('#file-button');
+  }
+
+  async function importFile(file) {
+    if (!file) return;
+    const request = ++importRequest;
+    pendingChat = null;
+    const isZip = /\.zip$/i.test(file.name);
+    let error = '';
+    if (!isZip && !/\.txt$/i.test(file.name)) error = 'typeError';
+    else if (!file.size) error = 'emptyError';
+    importError = error;
+    importing = !error;
+    render('#file-button');
+    if (error) return;
+
+    try {
+      const result = isZip
+        ? await (await import('./zip-import.js')).readZipChat(file)
+        : { content: await file.text() };
+      if (request !== importRequest) return;
+      if (result.error) importError = result.error;
+      else return readChat(result.content);
+    } catch {
+      if (request !== importRequest) return;
+      importError = isZip ? 'zipError' : 'readError';
+    }
+    importing = false;
+    render();
+  }
+
+  function readChat(content, order) {
+    const { messages, dateIssue } = parseChat(content, order);
+    if (messages.length) return showRecap(messages, false);
+    importing = false;
+    if (dateIssue === 'chooseDateOrder') {
+      pendingChat = content;
+      render('#date-order');
+      return;
+    }
+    pendingChat = null;
+    importError = dateIssue || (content.trim() ? 'formatError' : 'emptyError');
+    render();
+  }
+
+  function render(focusTarget) {
+    const copy = getCopy(language);
+    document.documentElement.lang = language;
+    document.title = `Chat Wrapped — ${copy.title}`;
+    app.innerHTML = `<div class="app-frame">
+      <header class="site-header">
+        ${state.stats ? '<button type="button" class="brand" id="home">chat <i>wrapped</i></button>' : '<span class="brand">chat <i>wrapped</i></span>'}
+        <label class="field"><span>${copy.language}</span><select id="language"><option value="en">EN</option><option value="bs">BS</option></select></label>
+      </header>
+      ${state.stats ? resultsMarkup(state.stats, copy, demo) : welcomeMarkup(copy, importError, importing, pendingChat !== null)}
+    </div>`;
+    const localeInput = app.querySelector('#language');
+    localeInput.value = language;
+    localeInput.addEventListener('change', () => {
+      language = localeInput.value;
+      saveLanguage(language);
+      render('#language');
+    });
+
+    if (state.stats) {
+      app.querySelector('#home').addEventListener('click', reset);
+      app.querySelector('#import-own').addEventListener('click', reset);
+      app.querySelector('#year-select').addEventListener('change', (event) => {
+        state.stats = analyzeChat(state.chatData, Number(event.target.value));
+        render('#year-select');
+      });
+      const shareButton = app.querySelector('#share-recap');
+      shareButton.addEventListener('click', () => openSharePreview(state.stats, copy, demo, shareButton));
+    } else {
+      const picker = app.querySelector('#file-input');
+      app.querySelector('#file-button').addEventListener('click', () => picker.click());
+      picker.addEventListener('change', () => importFile(picker.files[0]));
+      app.querySelector('#demo-button').addEventListener('click', () => showRecap(parseChat(demoChat, 'DMY').messages, true));
+      app.querySelector('#date-format-form')?.addEventListener('submit', (event) => {
+        event.preventDefault();
+        readChat(pendingChat, app.querySelector('#date-order').value);
+      });
+      const dropZone = app.querySelector('#drop-zone');
+      dropZone.addEventListener('dragover', (event) => {
+        event.preventDefault();
+        dropZone.classList.add('dragover');
+      });
+      dropZone.addEventListener('dragleave', (event) => {
+        if (!dropZone.contains(event.relatedTarget)) dropZone.classList.remove('dragover');
+      });
+      dropZone.addEventListener('drop', (event) => {
+        event.preventDefault();
+        dropZone.classList.remove('dragover');
+        importFile(event.dataTransfer.files[0]);
+      });
+    }
+    if (focusTarget) app.querySelector(focusTarget)?.focus();
+  }
+  render();
 }
-function handleFile(file, state) {
-  const error = document.getElementById('upload-error');
-  if (!file || !file.name.toLowerCase().endsWith('.txt')) { error.textContent = 'Choose a WhatsApp .txt export.'; return; }
-  const reader = new FileReader(); reader.onload = () => { const messages = parseChat(reader.result); const years = [...new Set(messages.map((m) => m.date.getFullYear()))].sort((a, b) => b - a); if (!messages.length) { error.textContent = 'No WhatsApp messages were recognised. Check that this is an exported chat file.'; return; } state.chatData = messages; state.stats = analyzeChat(messages, years[0]); renderResults(state); }; reader.readAsText(file);
+
+function welcomeMarkup(copy, error, importing, needsDateOrder) {
+  return `<main class="welcome-v2">
+    <div class="intro-v2"><h1>${copy.title}</h1><p>${copy.intro}</p></div>
+    <section class="surface import-panel">
+      <div id="drop-zone" class="drop-target">
+        <button type="button" class="primary-action" id="file-button" aria-describedby="privacy import-feedback">${copy.choose}</button>
+        <input type="file" id="file-input" accept=".txt,.zip,text/plain,application/zip" hidden>
+        <small>${copy.drop}</small>
+      </div>
+      <p id="privacy">${copy.private}</p>
+      <div id="import-feedback" role="${error ? 'alert' : 'status'}">${error ? copy[error] : importing ? copy.reading : ''}</div>
+      ${needsDateOrder ? `<form id="date-format-form" class="date-format-form">
+        <p id="date-order-help">${copy.chooseDateOrder}</p>
+        <label class="field">${copy.dateOrder}
+          <select id="date-order" required aria-describedby="date-order-help">
+            <option value="">${copy.selectDateOrder}</option>
+            <option value="DMY">DD/MM · ${copy.dayFirstExample}</option>
+            <option value="MDY">MM/DD · ${copy.monthFirstExample}</option>
+          </select>
+        </label>
+        <button class="secondary-action" type="submit">${copy.continueImport}</button>
+      </form>` : ''}
+      <button type="button" class="secondary-action" id="demo-button">${copy.demo} <span aria-hidden="true">↗</span></button>
+      <details class="export-guide"${error ? ' open' : ''}>
+        <summary>${copy.instructions}</summary>
+        <p><strong>iPhone</strong> ${copy.iphone}</p>
+        <p><strong>Android</strong> ${copy.android}</p>
+        <p>${copy.zipHint}</p>
+      </details>
+    </section>
+  </main>`;
 }
-function renderResults(state) {
-  const stats = state.stats; const topSender = stats.topParticipants[0];
-  document.querySelector('#app').innerHTML = `<main class="results-shell"><header class="results-header"><a class="brand" href="#" id="start-over">chat <i>wrapped</i></a><div class="year-picker"><label for="year-select">Year</label><select id="year-select">${stats.years.map((year) => `<option ${year === stats.year ? 'selected' : ''}>${year}</option>`).join('')}</select></div></header><section class="hero-result"><div><span class="eyebrow">${stats.year} RECAP</span><h1>${formatNumber(stats.totalMessages)}<span>messages</span></h1><p>A whole year of little moments, captured in one conversation.</p></div><div class="hero-shape"><div class="message-bubble bubble-one">${escapeHtml(topSender[0])} led the chat</div><div class="message-bubble bubble-two">${stats.media} media moments</div><span>✦</span></div></section><section class="metric-grid">${metricCard('Most talkative', escapeHtml(topSender[0]), `${formatNumber(topSender[1])} messages`, '✺')}${metricCard('Peak hour', formatHour(stats.peakHour), 'when the chat came alive', '◒')}${metricCard('Longest streak', `${stats.longestStreak} days`, 'of showing up', '↗')}${metricCard('Fastest rhythm', stats.averageReply ? formatMinutes(stats.averageReply) : '—', stats.averageReply ? 'average reply time' : 'not enough replies', '⌁')}</section><section class="mini-metric-grid">${metricCard('Days you talked', formatNumber(stats.activeDays), `${stats.messagesPerActiveDay} messages per active day`, '◌')}${metricCard('Words exchanged', formatNumber(stats.totalWords), stats.longestMessage ? `${escapeHtml(stats.longestMessage.sender)} wrote the longest message` : 'text messages only', 'Aa')}${metricCard('Most active day', weekdayName(stats.peakWeekday), `${formatNumber(stats.weekdays[stats.peakWeekday])} messages`, '☀')}${metricCard('Media share', `${stats.mediaPercentage}%`, `${formatNumber(stats.media)} photos, videos or files`, '▧')}</section><section class="story-grid"><article class="panel activity-panel"><div class="panel-heading"><div><span class="eyebrow">WHEN YOU TALKED</span><h2>The rhythm of your year</h2></div><span class="peak-pill">Peak: ${formatHour(stats.peakHour)}</span></div><div class="bar-chart" aria-label="Messages by month">${stats.monthly.map((count, index) => `<div class="month"><div class="bar-wrap"><div class="bar ${count === Math.max(...stats.monthly) ? 'peak' : ''}" style="height:${barHeight(count, stats.monthly)}%" title="${monthNames[index]}: ${count}"></div></div><span>${monthNames[index]}</span></div>`).join('')}</div></article><article class="panel people-panel"><span class="eyebrow">THE CAST</span><h2>Who filled the conversation</h2><div class="people-list">${stats.topParticipants.map(([name, count], index) => `<div class="person"><span class="rank">0${index + 1}</span><div class="avatar avatar-${index}">${initials(name)}</div><div class="person-name"><strong>${escapeHtml(name)}</strong><small>${formatNumber(count)} messages</small></div><div class="person-bar"><i style="width:${count / topSender[1] * 100}%"></i></div></div>`).join('')}</div></article><article class="panel vibe-panel"><span class="eyebrow">THE VIBE</span><h2>Your tiny signatures</h2><div class="emoji-cloud">${stats.topEmojis.length ? stats.topEmojis.map(([emoji, count], index) => `<div class="emoji-token token-${index}"><span>${emoji}</span><small>${count}×</small></div>`).join('') : '<p class="muted">No emoji fingerprints this year.</p>'}</div><div class="word-list">${stats.topWords.map(([word, count]) => `<span>${escapeHtml(word)} <b>${count}</b></span>`).join('') || '<span>Words were kept simple</span>'}</div></article></section><section class="moment-card"><div><span class="eyebrow">BIGGEST DAY</span><h2>${stats.topDay ? prettyDate(stats.topDay[0]) : '—'}</h2><p>${stats.topDay ? `${formatNumber(stats.topDay[1])} messages — clearly something was happening.` : 'No daily data available.'}</p></div><div class="moment-count">${stats.topDay?.[1] ?? 0}<small>messages</small></div></section><footer><span>Made for memories, not surveillance.</span><button id="restart-btn" class="quiet-button">Analyse another chat →</button></footer></main>`;
-  document.getElementById('start-over').addEventListener('click', (event) => { event.preventDefault(); renderUploadScreen(state); }); document.getElementById('restart-btn').addEventListener('click', () => renderUploadScreen(state)); document.getElementById('year-select').addEventListener('change', (event) => { state.stats = analyzeChat(state.chatData, Number(event.target.value)); renderResults(state); });
-  const shareButton = document.createElement('button');
-  shareButton.className = 'share-button'; shareButton.textContent = 'Share your recap ↗';
-  document.querySelector('.hero-result p').after(shareButton);
-  shareButton.addEventListener('click', async () => { shareButton.disabled = true; shareButton.textContent = 'Preparing…'; try { await shareRecap(stats); } finally { shareButton.disabled = false; shareButton.textContent = 'Share your recap ↗'; } });
-  document.querySelector('.mini-metric-grid').insertAdjacentHTML('beforeend', metricCard('Average per day', stats.averagePerDay, 'messages across the whole year', '≈'));
-  document.querySelector('.mini-metric-grid').insertAdjacentHTML('beforeend', metricCard('Longest break', stats.longestBreak ? formatBreak(stats.longestBreak.durationMs) : '—', stats.longestBreak ? `${prettyDate(localDate(stats.longestBreak.start))} → ${prettyDate(localDate(stats.longestBreak.end))}` : 'not enough data', '◌'));
-  document.querySelector('.mini-metric-grid').classList.add('five-metrics');
-  document.querySelectorAll('.person').forEach((row, index) => { const [name] = stats.topParticipants[index]; const words = stats.topWordsByParticipant[name] || []; if (words.length) row.querySelector('.person-name').insertAdjacentHTML('beforeend', `<small class="person-words">${words.map(([word]) => escapeHtml(word)).join(' · ')}</small>`); });
-  const longest = stats.longestMessage;
-  document.querySelector('.story-grid').insertAdjacentHTML('afterend', `<section class="insights-panel"><article class="insight-block"><span class="eyebrow">CONVERSATION STARTER</span><h3>${stats.topInitiator ? escapeHtml(stats.topInitiator[0]) : '—'}</h3><p>${stats.topInitiator ? `Started ${formatNumber(stats.topInitiator[1])} new conversations — counted after a 6-hour pause.` : 'Not enough data.'}</p></article><article class="insight-block"><span class="eyebrow">LONGEST MESSAGE</span><h3>${longest ? `${escapeHtml(longest.sender)} · ${longest.wordCount} words` : '—'}</h3><p>The longest single text in this recap.</p>${longest ? `<div class="message-preview"></div>` : ''}</article></section>`);
-  if (longest) document.querySelector('.message-preview').textContent = `“${longest.content}”`;
-  if (stats.longestMessages.length > 1) { const section = document.querySelector('.message-preview').parentElement; section.querySelector('.eyebrow').textContent = 'TWO LONGEST MESSAGES'; section.insertAdjacentHTML('beforeend', `<h3>${escapeHtml(stats.longestMessages[1].sender)} · ${stats.longestMessages[1].wordCount} words</h3><div class="message-preview"></div>`); section.querySelectorAll('.message-preview')[1].textContent = `“${stats.longestMessages[1].content}”`; }
+
+function resultsMarkup(stats, copy, demo) {
+  const { number, date, duration } = copy;
+  const lead = stats.topParticipants[0];
+  const weekday = new Intl.DateTimeFormat(copy.locale, { weekday: 'long' });
+  const month = new Intl.DateTimeFormat(copy.locale, { month: 'short' });
+  const metrics = [
+    [copy.talkative, lead[0], `${number(lead[1])} ${copy.posts}`],
+    [copy.peak, `${String(stats.peakHour).padStart(2, '0')}:00`],
+    [copy.streak, copy.days(stats.longestStreak)],
+    [copy.replies, stats.averageReply === null ? copy.noData : duration(stats.averageReply * 60000)],
+    [copy.active, number(stats.activeDays), `${number(stats.messagesPerActiveDay)} ${copy.dayAverage}`],
+    [copy.words, number(stats.totalWords)],
+    [copy.weekday, weekday.format(new Date(2026, 0, 4 + stats.peakWeekday))],
+    [copy.media, copy.percent(stats.media / stats.totalMessages), `${number(stats.media)} ${copy.mediaNote}`],
+    [copy.average, new Intl.NumberFormat(copy.locale, { maximumFractionDigits: 2 }).format(stats.averagePerDay), copy.yearAverage],
+    [copy.busiest, date(new Date(`${stats.topDay[0]}T12:00:00`)), `${number(stats.topDay[1])} ${copy.posts}`],
+    [copy.busiestMonth, new Intl.DateTimeFormat(copy.locale, { month: 'long' }).format(new Date(stats.year, stats.busiestMonth, 1)), `${number(stats.monthly[stats.busiestMonth])} ${copy.posts}`],
+    [copy.weekend, copy.percent(stats.weekendMessages / stats.totalMessages), `${number(stats.weekendMessages)} ${copy.posts}`],
+    [copy.lateNight, copy.percent(stats.lateNightMessages / stats.totalMessages), `${number(stats.lateNightMessages)} ${copy.posts} · ${copy.lateNightHours}`],
+  ];
+  const longestBreak = stats.longestBreak;
+  return `<main class="results-v2">
+    <header class="recap-header">
+      <div>${demo ? `<p class="demo-label">${copy.demoLabel}</p>` : ''}
+        <h1 id="results-title" tabindex="-1">${copy.recap} ${stats.year}</h1></div>
+      <label class="field"><span>${copy.year}</span><select id="year-select">
+        ${stats.years.map((year) => `<option${year === stats.year ? ' selected' : ''}>${year}</option>`).join('')}
+      </select></label>
+    </header>
+    <div class="highlights-v2">
+      <section class="surface hero-v2">
+        <h2>${copy.messages}</h2><strong class="headline-number">${number(stats.totalMessages)}</strong>
+        <button type="button" class="primary-action" id="share-recap">${copy.shareRecap} ↗</button>
+      </section>
+      <section class="surface starter-panel">
+        <h2>${copy.first}</h2>${startersMarkup(stats.starterSummary, copy)}
+      </section>
+      <section class="surface break-panel">
+        <h2>${copy.break}</h2>
+        ${longestBreak ? `<strong>${escapeHtml(duration(longestBreak.durationMs))}</strong>
+          <p>${date(longestBreak.start)} → ${date(longestBreak.end)}</p>` : `<p>${copy.noBreak}</p>`}
+      </section>
+    </div>
+    <h2 class="details-heading">${copy.details}</h2>
+    <div class="metrics-v2">${metrics.map(([label, value, note]) => `<section class="surface stat-v2">
+      <h3>${label}</h3><strong>${escapeHtml(value)}</strong>${note ? `<small>${escapeHtml(note)}</small>` : ''}
+    </section>`).join('')}</div>
+    <div class="detail-grid">
+      <section class="surface"><h3>${copy.months}</h3>
+        <ol class="months-v2">${stats.monthly.map((count, index) => `<li>
+          <span>${month.format(new Date(stats.year, index, 1))}</span>
+          <meter min="0" max="${Math.max(...stats.monthly)}" value="${count}" aria-label="${month.format(new Date(stats.year, index, 1))}"></meter>
+          <strong>${number(count)}</strong>
+        </li>`).join('')}</ol>
+      </section>
+      <section class="surface"><h3>${copy.people}</h3>
+        <ul class="people-v2">${Object.entries(stats.participants).sort((a, b) => b[1] - a[1]).map(([name, count]) => `<li>
+          <strong>${escapeHtml(name)}</strong> <span>${number(count)} ${copy.posts}</span>
+          ${stats.topWordsByParticipant[name]?.length ? `<small>${copy.wordsNote} · ${tokens(stats.topWordsByParticipant[name], number)}</small>` : ''}
+        </li>`).join('')}</ul>
+      </section>
+      <section class="surface"><h3>${copy.longest}</h3>
+        ${stats.longestMessages.length ? stats.longestMessages.map(({ sender, wordCount, content }) => `<details class="long-message">
+          <summary>${escapeHtml(sender)} · ${number(wordCount)} ${copy.wordUnit}</summary>
+          <blockquote>${escapeHtml(content)}</blockquote>
+        </details>`).join('') : `<p>${copy.noText}</p>`}
+      </section>
+      <section class="surface"><h3>${copy.vibe}</h3>
+        <p>${tokens(stats.topEmojis, number) || '—'}</p><p>${tokens(stats.topWords, number) || '—'}</p>
+      </section>
+    </div>
+    <footer class="recap-footer"><button type="button" class="secondary-action" id="import-own">${copy.importOwn}</button></footer>
+  </main>`;
 }
-function metricCard(label, value, note, icon) { return `<article class="metric-card"><span>${label}</span><b>${value}</b><small>${note}</small><i>${icon}</i></article>`; }
-function barHeight(value, values) { const max = Math.max(...values); return max ? Math.max(3, value / max * 100) : 3; }
-function formatNumber(value) { return new Intl.NumberFormat().format(value); } function formatHour(hour) { return `${String(hour).padStart(2, '0')}:00`; } function formatMinutes(minutes) { return minutes < 60 ? `${minutes} min` : `${Math.round(minutes / 60 * 10) / 10} hr`; } function formatBreak(milliseconds) { const days = Math.floor(milliseconds / 86400000); return days >= 1 ? `${days} days` : formatMinutes(Math.round(milliseconds / 60000)); } function localDate(date) { return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-'); } function initials(name) { return name.split(/\s+/).slice(0, 2).map((part) => part[0]).join('').toUpperCase(); } function prettyDate(date) { return new Intl.DateTimeFormat(undefined, { month: 'long', day: 'numeric' }).format(new Date(`${date}T12:00:00`)); } function weekdayName(day) { return ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'][day]; } function escapeHtml(value) { const node = document.createElement('span'); node.textContent = value; return node.innerHTML; }
+
+function startersMarkup({ total, tied, leaders }, copy) {
+  if (!total) return `<p>${copy.noStarters}</p>`;
+  return `${tied ? `<p class="tie-label">${copy.tied}</p>` : ''}
+    <ul class="starter-list">${leaders.map(({ name, count }) => `<li>
+      <span>${escapeHtml(name)}</span><strong>${copy.number(count)} · ${copy.percent(count / total)}</strong>
+    </li>`).join('')}</ul><p class="starter-rule">${copy.starterRule}</p>`;
+}
+
+function tokens(entries, number) {
+  return entries.map(([label, count]) => `${escapeHtml(label)} ×${number(count)}`).join(' · ');
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, (character) => ({
+    '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+  })[character]);
+}
